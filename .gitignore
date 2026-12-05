@@ -1,0 +1,44 @@
+# Secrets — never commit these
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+
+# Generated output and local data
+out/
+data/
+.tmp/
+# Downloaded model weights (~1.5 GB after the first run)
+models/
+# Audio under test stays on the machine; bring your own input
+samples/
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Editors and OS clutter
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Machine-local scratch notes (absolute paths, no value in a repo)
+RunCommands.txt
