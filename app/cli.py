@@ -28,6 +28,11 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help="force the spoken language; auto-detect is unreliable on short or noisy files",
     )
+    p.add_argument(
+        "--no-redecode",
+        action="store_true",
+        help="skip decoding segments again in their tagged language (faster, worse on mixed lt/en)",
+    )
     p.add_argument("--json-only", action="store_true", help="write result.json only")
     p.add_argument("--keep-wav", action="store_true", help="keep the normalised input.wav in the output dir")
     p.add_argument("--quiet", action="store_true", help="only errors")
@@ -41,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     opt = load_options(asr_model=args.model, num_speakers=args.speakers, language=args.language)
     if args.language == "auto":  # explicit --language auto beats APP_LANGUAGE in .env
         opt = replace(opt, language=None)
+    if args.no_redecode:
+        opt = replace(opt, redecode=False)
     out_dir = args.out or opt.data_dir
 
     if not args.input.is_file():

@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KISPIP — multilingual conversation transcriber</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1d2433; --muted: #667085; --line: #e3e6eb;
+    --accent: #2f5bd3; --accent-ink: #fff; --lt: #2f5bd3; --en: #d9730d; --und: #8a94a6;
+    --danger: #c4320a; --ok: #13795b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin-bottom: 16px; }
+  .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 28px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
+  .drop.over, .drop:hover { border-color: var(--accent); background: #f3f6fd; }
+  .drop strong { display: block; font-size: 16px; margin-bottom: 4px; }
+  .drop .name { margin-top: 8px; color: var(--accent); font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; margin-top: 16px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  select, input[type=text] { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); }
+  button { font: inherit; padding: 8px 16px; border-radius: 7px; border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  .bar { height: 10px; background: #eceff3; border-radius: 6px; overflow: hidden; margin: 10px 0 6px; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+  .muted { color: var(--muted); }
+  .error { color: var(--danger); font-weight: 600; }
+  .warn { background: #fff7e6; border: 1px solid #f5d9a8; border-radius: 7px; padding: 8px 12px; margin: 6px 0; font-size: 14px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 28px; }
+  .stat b { display: block; font-size: 20px; }
+  .stat span { font-size: 13px; color: var(--muted); }
+  .mix { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin-top: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 13px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 6px 8px; }
+  td { vertical-align: top; padding: 8px; border-bottom: 1px solid #f0f2f5; }
+  td.time { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; width: 1%; }
+  td.who { white-space: nowrap; font-weight: 600; width: 1%; }
+  .pill { display: inline-block; min-width: 30px; text-align: center; font-size: 12px; font-weight: 700; color: #fff; border-radius: 10px; padding: 1px 7px; }
+  .pill.lt { background: var(--lt); } .pill.en { background: var(--en); } .pill.und { background: var(--und); }
+  .speakers { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  .speakers .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .hidden { display: none; }
+  footer { color: var(--muted); font-size: 13px; text-align: center; margin-top: 28px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Multilingual conversation transcriber</h1>
+  <p class="sub">Lithuanian / English · speakers · language per segment · runs locally, audio never leaves this computer</p>
+
+  <section class="card" id="upload-card">
+    <div class="drop" id="drop" tabindex="0">
+      <strong>Drop an audio file here or click to choose</strong>
+      <span class="muted">wav, mp3, m4a, ogg, flac · up to 60 min</span>
+      <div class="name" id="file-name"></div>
+    </div>
+    <input type="file" id="file" accept=".wav,.mp3,.m4a,.ogg,.flac,.webm,.mp4,.aac,.opus,audio/*" hidden>
+    <div class="row">
+      <div>
+        <label for="language">Main language</label>
+        <select id="language">
+          <option value="lt" selected>Lithuanian</option>
+          <option value="en">English</option>
+          <option value="auto">Detect automatically</option>
+        </select>
+      </div>
+      <div>
+        <label for="speakers">Speakers</label>
+        <select id="speakers">
+          <option value="">Detect automatically</option>
+          <option>1</option><option>2</option><option>3</option><option>4</option>
+        </select>
+      </div>
+      <button class="primary" id="start" disabled>Transcribe</button>
+    </div>
+    <p class="muted" style="margin:12px 0 0;font-size:13px">Automatic language detection often mistakes Lithuanian for another language — pick the main language when you know it. Segments in the other language are still tagged and decoded in their own language.</p>
+  </section>
+
+  <section class="card hidden" id="progress-card">
+    <div><b id="stage">Uploading…</b> <span class="muted" id="elapsed"></span></div>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="muted" id="file-label"></div>
+    <div class="error" id="error"></div>
+    <div class="actions"><button id="again" class="hidden">Transcribe another file</button></div>
+  </section>
+
+  <section class="hidden" id="result">
+    <div class="card">
+      <div class="stats" id="stats"></div>
+      <div class="mix" id="mix"></div>
+      <div id="warnings" style="margin-top:12px"></div>
+    </div>
+    <div class="card">
+      <div class="speakers" id="speaker-names"></div>
+      <div class="actions">
+        <button id="save-names">Save speaker names</button>
+        <a id="dl-srt" download><button>Download .srt</button></a>
+        <a id="dl-md" download><button>Download .md</button></a>
+        <a id="dl-json" download><button>Download .json</button></a>
+        <button class="danger" id="delete">Delete job</button>
+        <button id="new">New file</button>
+      </div>
+      <div class="muted" id="saved" style="margin-top:6px;font-size:13px"></div>
+    </div>
+    <div class="card">
+      <table>
+        <thead><tr><th>Time</th><th>Speaker</th><th>Lang</th><th>Text</th></tr></thead>
+        <tbody id="segments"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>KISPIP · faster-whisper + pyannote + VoxLingua107 · local only</footer>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const COLORS = ["#2f5bd3", "#d9730d", "#13795b", "#8e44ad", "#b42318", "#0e7490"];
+const STAGES = {
+  uploading: "Uploading", queued: "Waiting for the worker", ingesting: "Reading audio", asr: "Transcribing",
+  diarize: "Separating speakers", lid: "Identifying languages", redecode: "Re-decoding other-language segments",
+  merge: "Merging", writing: "Writing files", done: "Done",
+};
+let chosen = null, jobId = null, poller = null, started = 0, speakerColor = {};
+
+function esc(text) { const d = document.createElement("div"); d.textContent = text; return d.innerHTML; }
+function clock(s) {
+  s = Math.max(0, s); const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+  return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+}
+function show(id, on) { $(id).classList.toggle("hidden", !on); }
+
+function choose(file) {
+  if (!file) return;
+  chosen = file;
+  $("file-name").textContent = `${file.name} · ${(file.size / 1048576).toFixed(1)} MB`;
+  $("start").disabled = false;
+}
+$("drop").onclick = () => $("file").click();
+$("drop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") $("file").click(); };
+$("file").onchange = (e) => choose(e.target.files[0]);
+["dragenter", "dragover"].forEach((t) => $("drop").addEventListener(t, (e) => { e.preventDefault(); $("drop").classList.add("over"); }));
+["dragleave", "drop"].forEach((t) => $("drop").addEventListener(t, (e) => { e.preventDefault(); $("drop").classList.remove("over"); }));
+$("drop").addEventListener("drop", (e) => choose(e.dataTransfer.files[0]));
+
+$("start").onclick = () => {
+  if (!chosen) return;
+  const form = new FormData();
+  form.append("file", chosen);
+  form.append("language", $("language").value);
+  form.append("speakers", $("speakers").value);
+  show("upload-card", false); show("result", false); show("progress-card", true);
+  $("error").textContent = ""; show("again", false);
+  $("file-label").textContent = chosen.name;
+  started = Date.now();
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/jobs");
+  xhr.upload.onprogress = (e) => {
+    if (e.lengthComputable) { $("stage").textContent = `Uploading… ${Math.round(100 * e.loaded / e.total)} %`; }
+  };
+  xhr.onload = () => {
+    const body = JSON.parse(xhr.responseText || "{}");
+    if (xhr.status !== 202) { fail(body.detail || `Upload failed (${xhr.status})`); return; }
+    jobId = body.id; location.hash = `job=${jobId}`; poll();
+  };
+  xhr.onerror = () => fail("Upload failed — is the server still running?");
+  xhr.send(form);
+};
+
+function fail(message) {
+  clearTimeout(poller);
+  $("stage").textContent = "Failed"; $("error").textContent = message; show("again", true);
+}
+
+async function poll() {
+  clearTimeout(poller);
+  let meta;
+  try {
+    const r = await fetch(`/jobs/${jobId}`);
+    if (r.status === 404) { fail("This job no longer exists."); return; }
+    meta = await r.json();
+  } catch (e) { poller = setTimeout(poll, 3000); return; }
+  if (meta.status === "error") { fail(meta.error ? meta.error.message : "Processing failed"); return; }
+  if (meta.status === "done") { render(meta); return; }
+  show("progress-card", true); show("upload-card", false);
+  $("file-label").textContent = meta.file || "";
+  $("stage").textContent = (STAGES[meta.stage] || meta.stage) + "…";
+  $("bar").style.width = `${meta.pct || 0}%`;
+  if (started) $("elapsed").textContent = clock((Date.now() - started) / 1000);
+  poller = setTimeout(poll, 2000);
+}
+
+function render(meta) {
+  const res = meta.result;
+  show("progress-card", false); show("upload-card", false); show("result", true);
+  speakerColor = {};
+  res.speakers.forEach((s, i) => { speakerColor[s.id] = COLORS[i % COLORS.length]; });
+  const names = Object.fromEntries(res.speakers.map((s) => [s.id, s.label || s.id]));
+  const total = res.segments.reduce((a, s) => a + Math.max(s.end - s.start, 0), 0) || 1;
+  const mix = {};
+  res.segments.forEach((s) => { mix[s.lang] = (mix[s.lang] || 0) + Math.max(s.end - s.start, 0); });
+  const procTime = Object.values(res.timings_s || {}).reduce((a, b) => a + b, 0);
+  $("stats").innerHTML = [
+    [meta.file, "file"], [clock(res.duration_s), "duration"], [res.speakers.length, "speakers"],
+    [res.segments.length, "segments"],
+    [Object.entries(mix).sort((a, b) => b[1] - a[1]).map(([l, v]) => `${l} ${Math.round(100 * v / total)}%`).join(" · ") || "–", "languages"],
+    [`${procTime.toFixed(0)} s`, "processing"],
+  ].map(([v, k]) => `<div class="stat"><b>${esc(String(v))}</b><span>${k}</span></div>`).join("");
+  $("mix").innerHTML = Object.entries(mix).map(([l, v]) =>
+    `<div title="${l}" style="width:${100 * v / total}%;background:var(--${["lt", "en"].includes(l) ? l : "und"})"></div>`).join("");
+  $("warnings").innerHTML = (res.warnings || []).map((w) => `<div class="warn">${esc(w)}</div>`).join("");
+  $("speaker-names").innerHTML = res.speakers.map((s) =>
+    `<div><label><span class="dot" style="background:${speakerColor[s.id]}"></span>${esc(s.id)} · ${esc((s.langs || []).join(", "))}</label>
+     <input type="text" maxlength="40" data-id="${esc(s.id)}" value="${esc(names[s.id])}"></div>`).join("");
+  $("segments").innerHTML = res.segments.map((s) => {
+    const lang = ["lt", "en"].includes(s.lang) ? s.lang : "und";
+    return `<tr><td class="time">${clock(s.start)}–${clock(s.end)}</td>
+      <td class="who" style="color:${speakerColor[s.speaker]}">${esc(names[s.speaker] || s.speaker)}</td>
+      <td><span class="pill ${lang}">${esc(s.lang)}</span></td><td>${esc(s.text)}</td></tr>`;
+  }).join("") || `<tr><td colspan="4" class="muted">No speech detected.</td></tr>`;
+  for (const fmt of ["srt", "md", "json"]) $(`dl-${fmt}`).href = `/jobs/${jobId}/export.${fmt}`;
+  $("saved").textContent = "";
+}
+
+$("save-names").onclick = async () => {
+  const body = {};
+  document.querySelectorAll("#speaker-names input").forEach((i) => { if (i.value.trim()) body[i.dataset.id] = i.value.trim(); });
+  const r = await fetch(`/jobs/${jobId}/speakers`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { $("saved").textContent = (await r.json()).detail || "Could not save"; return; }
+  const meta = await (await fetch(`/jobs/${jobId}`)).json();
+  render(meta); $("saved").textContent = "Saved — the downloads use the new names.";
+};
+
+$("delete").onclick = async () => {
+  if (!confirm("Delete this transcript and all its files from this computer?")) return;
+  await fetch(`/jobs/${jobId}`, { method: "DELETE" });
+  reset();
+};
+$("new").onclick = reset;
+$("again").onclick = reset;
+
+function reset() {
+  clearTimeout(poller); jobId = null; chosen = null; started = 0;
+  history.replaceState(null, "", location.pathname);
+  $("file").value = ""; $("file-name").textContent = ""; $("start").disabled = true; $("bar").style.width = "0";
+  show("result", false); show("progress-card", false); show("upload-card", true);
+}
+
+const fromHash = (location.hash.match(/job=([0-9a-z]{32})/) || [])[1];
+if (fromHash) { jobId = fromHash; show("upload-card", false); show("progress-card", true); poll(); }
+</script>
+</body>
+</html>

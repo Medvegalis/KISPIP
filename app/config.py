@@ -19,6 +19,8 @@ class Options:
     max_duration_s: int = 3600
     min_utterance_gap_s: float = 0.8
     lid_min_window_s: float = 2.0
+    lid_whisper_check: bool = True  # ask Whisper when VoxLingua is unsure (§4.5)
+    redecode: bool = True  # decode again segments tagged in the other language
     hf_token: str | None = None
     data_dir: Path = Path("data")
     model_dir: Path = Path("models")

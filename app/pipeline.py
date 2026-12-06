@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import merge, writers
-from .asr import Seg, transcribe
+from .asr import Seg, redecode, transcribe
 from .config import Options
 from .diarize import diarize
 from .errors import AppError
@@ -88,9 +88,25 @@ def run(
             warnings.append(f"language ID skipped: {exc.message}")
         timings["lid"] = round(time.perf_counter() - started, 2)
 
+        resolve_und(segs, detected_lang, by_speaker=bool(turns))
+
+        # Whisper decoded the whole file in one language; segments LID tagged as the
+        # other language come out transliterated, so decode those again in their own.
+        decoded_as = opt.language or detected_lang
+        if opt.redecode and segs:
+            notify("redecode", 85)
+            started = time.perf_counter()
+            try:
+                changed = redecode(wav, segs, opt, decoded_as)
+                if changed:
+                    noun = "segment" if changed == 1 else "segments"
+                    warnings.append(f"re-decoded {changed} {noun} in their tagged language")
+            except Exception as exc:  # better text is a bonus, never a failure
+                warnings.append(f"re-decoding skipped: {exc}")
+            timings["redecode"] = round(time.perf_counter() - started, 2)
+
         notify("merge", 92)
         started = time.perf_counter()
-        resolve_und(segs, detected_lang)
         segs = merge.coalesce(segs, opt.min_utterance_gap_s)
         timings["merge"] = round(time.perf_counter() - started, 2)
 
@@ -103,7 +119,7 @@ def run(
             "file": src.name,
             "duration_s": round(duration, 2),
             "created": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "models": {"asr": f"{opt.asr_model}/int8", "diar": opt.diar_model, "lid": "voxlingua107"},
+            "models": {"asr": f"{opt.asr_model}/int8", "diar": opt.diar_model, "lid": "voxlingua107+whisper" if opt.lid_whisper_check else "voxlingua107"},
             "timings_s": timings,
             "speakers": _speakers(segs),
             "segments": [

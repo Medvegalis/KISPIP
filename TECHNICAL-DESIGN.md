@@ -90,7 +90,7 @@ app/
   merge.py       ~70   assign + coalesce
   writers.py     ~90   json / srt / md
   pipeline.py    ~90   orchestration + stage timing + error mapping
-  jobs.py        ~80   job dir, meta.json, state machine, worker thread
+  jobs.py        ~80   job dir, meta.json, state machine, worker thread  (built)
   cli.py         ~50   argparse
   web.py         ~120  routes + lifespan
   static/index.html ~120
@@ -212,10 +212,18 @@ for prev, cur, nxt in triples(segs):
     if cur.lang != prev.lang and cur.lang == nxt.lang is False and (cur.end-cur.start) < 2.0:
         cur.lang = prev.lang
 
-# 3. und → previous resolved label, else file-level info.language, else "und"
+# 3. und → nearest resolved label of the SAME speaker, else file-level info.language, else "und"
+#    (without diarization every segment is SPEAKER_00, so only the file language is used)
 ```
 
 Rationale: Whisper's own per-window language detection is the alternative, but it is not exposed per segment in a stable way and it conflates "language of the audio" with "language the decoder chose". VoxLingua is a cheap independent opinion.
+
+**Revision (Dec 2026, after the first prototype test).** On a synthetic lt/en conversation VoxLingua107 never output `lt` (Polish/Latin instead), `und` took the *previous* label regardless of speaker, so Lithuanian turns after English ones became `en`, and with `--language lt` the English turns came out partly Lithuanian. Changes:
+
+1. Step 1 now has three sources, in order: VoxLingua's top label (`lt`/`en`, p ≥ 0.5); VoxLingua's lt-vs-en share P(lt)/(P(lt)+P(en)) ≥ 0.8 with P(lt)+P(en) ≥ 0.05 (the system only supports two languages, so a third-language top label still carries signal); Whisper `detect_language` on the same window, lt-vs-en share ≥ 0.7 with mass ≥ 0.2. Each segment records its source in `lang_src`.
+2. Smoothing only inside one speaker's turns: a short "yes" from someone else may really be the other language.
+3. `und` resolution by speaker (above).
+4. New stage `redecode` (after LID, before coalescing): segments whose evidence-backed tag differs from the language Whisper decoded the file in are decoded again in their own language. Borrowed tags (`speaker`, `file`) are never re-decoded — decoding in the wrong language garbles good text.
 
 ### 4.6 Merge
 
@@ -299,7 +307,7 @@ data/jobs/<uuid32>/
 ### 5.3 State machine
 
 ```
-queued → ingesting → asr → diarize → lid → merge → writing → done
+queued → ingesting → asr → diarize → lid → redecode → merge → writing → done
                                                    ↘ error(any state)
 ```
 

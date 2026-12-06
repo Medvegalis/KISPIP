@@ -28,6 +28,14 @@ def _fake_diarize(wav, opt):
     return [Turn(0.0, 2.0, "SPEAKER_00"), Turn(2.0, 7.0, "SPEAKER_01")]
 
 
+REDECODE_CALLS = []
+
+
+def _fake_redecode(wav, segs, opt, decoded_as):
+    REDECODE_CALLS.append(decoded_as)
+    return 0
+
+
 def _fake_lid(wav, segs, opt):
     for seg in segs:
         seg.lang = "lt" if seg.start < 2.0 else "en"
@@ -41,7 +49,9 @@ class PipelineTest(unittest.TestCase):
         self.addCleanup(support.remove_dir, self.dir)
         self.src = self.dir / "meeting.m4a"
         self.src.write_bytes(b"ingest is faked in this test")
-        self.original = (pipeline.to_wav16k, pipeline.transcribe, pipeline.diarize, pipeline.tag_languages)
+        self.original = (pipeline.to_wav16k, pipeline.transcribe, pipeline.diarize, pipeline.tag_languages, pipeline.redecode)
+        REDECODE_CALLS.clear()
+        pipeline.redecode = _fake_redecode
         pipeline.to_wav16k = _fake_ingest
         pipeline.transcribe = _fake_asr
         pipeline.diarize = _fake_diarize
@@ -49,7 +59,8 @@ class PipelineTest(unittest.TestCase):
         self.addCleanup(self._restore)
 
     def _restore(self):
-        pipeline.to_wav16k, pipeline.transcribe, pipeline.diarize, pipeline.tag_languages = self.original
+        (pipeline.to_wav16k, pipeline.transcribe, pipeline.diarize, pipeline.tag_languages,
+         pipeline.redecode) = self.original
 
     def test_full_run_writes_three_files(self):
         out = self.dir / "out"

@@ -4,15 +4,15 @@ One audio file in → `result.json` + `out.srt` + `out.md` out, with speaker lab
 `lt` / `en` / `und` language tag per segment. CPU only, one process, no network after the
 models are on disk.
 
-This is the implementation of `TECHNICAL-DESIGN.md` — the pipeline (§4) and the CLI (§6.1).
-Not built (out of scope for this MVP): the web UI (§6.2), the job queue (§5.2–5.3), `eval/` (§10).
+This is the implementation of `TECHNICAL-DESIGN.md` — the pipeline (§4), the CLI (§6.1), the
+local web UI with its job queue (§5.2–5.3, §6.2) and the evaluation script (§10).
 
 ## How it works
 
-Six stages, each in its own module, orchestrated by `app/pipeline.py`:
+Seven stages, each in its own module, orchestrated by `app/pipeline.py`:
 
 ```
-audio file → ingest → asr → diarize → lid → merge → write → result.json / out.srt / out.md
+audio file → ingest → asr → diarize → lid → redecode → merge → write → result.json / out.srt / out.md
 ```
 
 | Stage | Module | What happens |
@@ -20,7 +20,8 @@ audio file → ingest → asr → diarize → lid → merge → write → result
 | **ingest** | `app/ingest.py` | PyAV decodes wav/mp3/m4a/ogg/flac (no system ffmpeg needed — the wheel ships it) and normalises everything to one 16 kHz mono s16 wav, so every later stage reads a single format. The duration cap is enforced before decoding. |
 | **asr** | `app/asr.py` | faster-whisper on CPU, int8, VAD on, no word timestamps. Returns timed segments plus the file-level detected language. `--language lt\|en` overrides detection; otherwise Whisper guesses from the first 30 s. |
 | **diarize** | `app/diarize.py` | pyannote 3.x on CPU gives speaker turns. Compatibility shims keep pyannote 3.x working with `huggingface_hub >= 1.0` and `torch >= 2.6` (checkpoint loading). |
-| **lid** | `app/lid.py` | VoxLingua107 (speechbrain) classifies each ASR segment as `lt`/`en` above 0.5 confidence. Segments shorter than 2 s are extended into same-speaker neighbours first; short islands between two equal labels are smoothed away; leftovers become `und`. |
+| **lid** | `app/lid.py` | Each ASR segment (extended to ≥ 2 s within the same speaker) gets `lt`/`en` from, in order: VoxLingua107's top label if it is `lt`/`en` with p ≥ 0.5; else VoxLingua's lt-vs-en share if ≥ 0.8 (and P(lt)+P(en) ≥ 0.05); else Whisper's own lt-vs-en probabilities on that window (≥ 0.7). Short islands inside one speaker's turns are smoothed; leftovers `und` take the nearest label **of the same speaker**, else the file language. |
+| **redecode** | `app/asr.py` | Whisper decodes the whole file in one language, so the other language comes out transliterated. Segments whose tag (from audio evidence, not a borrowed one) differs from the decoding language are decoded again in their own language. `--no-redecode` skips it. |
 | **merge** | `app/merge.py` | Each ASR segment takes the diarization turn it overlaps most (or the nearest turn if it falls in a gap). Same-speaker, same-language neighbours within 0.8 s are then coalesced into cues of at most 15 s, so the timestamps keep meaning something. |
 | **write** | `app/writers.py` | `result.json` (frozen schema 1), `out.srt`, `out.md`. |
 
@@ -134,6 +135,7 @@ to your own audio file. The tests need no audio at all.
 | `--speakers N` | exact speaker count; the fix when auto-detect merges two people |
 | `--language` | `auto\|lt\|en` — force the spoken language. Auto-detect reads only the first 30 s and can guess wrong (Lithuanian came back as `ru` 0.60 on a real file) |
 | `--model` | `tiny\|base\|small\|medium` (default `small`) |
+| `--no-redecode` | don't decode other-language segments again (faster; worse on mixed lt/en) |
 | `--json-only` | skip SRT and MD |
 | `--keep-wav` | keep the normalised `input.wav` |
 | `--quiet` | errors only |
@@ -153,6 +155,53 @@ Expected for 3 min of audio on 8 cores: total ~1.5–2.5 min with `small`.
 10 min of audio: 3–6 min.
 
 Exit codes: `0` ok · `2` bad input/codec · `3` model/auth · `4` no speech · `5` internal.
+
+## Web UI
+
+```powershell
+pip install fastapi "uvicorn[standard]" python-multipart
+python -m app.web
+```
+
+Open <http://127.0.0.1:8000>: drop an audio file, pick the main language and the number of
+speakers (or leave them on auto), watch the stage progress, then read the transcript with a
+colour per speaker and an `lt`/`en` badge per segment. Rename speakers (rewrites the `.srt`
+and `.md`), download `.srt` / `.md` / `.json`, or delete the job and its files.
+
+One worker thread processes one job at a time (Whisper already uses every core). Each job is
+a directory `data/jobs/<id>/` with an atomically written `meta.json`; the page polls it every
+2 s. The uploaded file is deleted once processed, jobs older than 7 days are removed on
+start, and a job that was running when the server stopped is marked as interrupted. The
+server binds `127.0.0.1` only. `APP_MAX_UPLOAD_MB` (default 200) caps uploads,
+`APP_PORT` (default 8000) changes the port.
+
+| Method | Path | |
+|---|---|---|
+| POST | `/jobs` | multipart `file` (+ `language` auto/lt/en, `speakers` 1–8) → 202 `{"id"}` |
+| GET | `/jobs/{id}` | `meta.json`, plus `result` when done |
+| POST | `/jobs/{id}/speakers` | `{"SPEAKER_00": "Medas"}` |
+| GET | `/jobs/{id}/export.srt\|json\|md` | download |
+| DELETE | `/jobs/{id}` | remove the job directory |
+
+## Evaluation
+
+```powershell
+python -m eval.eval data\jobs\<id>\result.json eval\labels\demo.json
+```
+
+Labels are `eval/labels/<name>.json` (`segments` with `start`, `end`, `speaker`, `lang`, and
+optionally `text`) plus `eval/labels/<name>.txt` with the hand-typed reference text. Output:
+
+| Metric | Meaning |
+|---|---|
+| WER (and WER per language) | word error rate; lowercase, punctuation stripped, diacritics kept. Per-language WER charges each error to the language of the reference word, so it stays right when a lt and an en turn were merged |
+| Speaker attribution | share of labelled speech time given to the right speaker, after the best mapping of label speakers to `SPEAKER_xx` |
+| LID accuracy | share of labelled segments whose predicted language (time-weighted) is right |
+| Code-switch recall | among labelled segments in a different language from the one before, the share where the prediction switched too |
+
+`python -m eval.make_synthetic samples\sintetinis.wav` (needs eSpeak NG) regenerates the
+synthetic two-speaker lt/en conversation and its labels in `eval/labels/sintetinis.*`.
+Its robotic voice shows the kinds of errors, not real accuracy.
 
 ## It degrades instead of failing
 
@@ -180,10 +229,13 @@ result = run(Path("meeting.m4a"), Path("out"), load_options(), on_stage=print)
 python -m unittest discover -s tests -t .
 ```
 
-44 tests. No wheels needed: the heavy imports are lazy, and the pipeline test fakes the audio
-stages. The three ingest tests skip unless PyAV is installed.
-Bugs they cover: overlap assignment, diarization gaps, coalescing, LID smoothing,
-`und` resolution, SRT timestamps, JSON schema, MP3→16 kHz mono, the no-token path.
+80 tests. No model weights needed: the heavy imports are lazy, and the pipeline, LID, re-decode
+and web tests use fakes. The ingest tests skip unless PyAV is installed, the web tests unless
+FastAPI is, and the LID/re-decode tests unless numpy/torch are.
+Bugs they cover: overlap assignment, diarization gaps, coalescing, LID smoothing and source
+order, `und` resolution per speaker, re-decoding only evidence-backed tags, SRT timestamps,
+JSON schema, MP3→16 kHz mono, the no-token path, WER alignment, upload limits, path
+traversal, speaker renaming.
 
 ## Troubleshooting
 
@@ -213,7 +265,11 @@ Bugs they cover: overlap assignment, diarization gaps, coalescing, LID smoothing
 - A segment straddling a speaker change gets one speaker (max overlap) — §4.6.
 - Audio never leaves the machine, but the first run downloads models. Prove it with
   `HF_HUB_OFFLINE=1`.
-- The UI, renaming, downloads over HTTP, and the WER eval are not implemented.
+- Lithuanian language ID is the weak spot: on synthetic Lithuanian speech VoxLingua107 gave
+  P(lt) ≈ 0 and Whisper guessed Latin. Pick the main language (`--language lt`, or in the
+  UI) when you know it; the other language is still tagged and re-decoded.
+- Re-decoding costs one Whisper pass per other-language segment (~6 s each on 2 cores).
+  Use `--no-redecode` on long, heavily mixed files if time matters more than text.
 
 ## Repo layout
 
@@ -223,6 +279,8 @@ app/ingest.py    PyAV → 16 kHz wav     app/writers.py   json/srt/md
 app/asr.py       faster-whisper        app/pipeline.py  orchestration + timings
 app/diarize.py   pyannote              app/cli.py       argparse + exit codes
 app/lid.py       VoxLingua + smooth    app/errors.py    taxonomy (§7)
+app/jobs.py      job dirs + worker     app/web.py       FastAPI routes
+app/static/      index.html (the UI)   eval/            eval.py, labels, synthetic test
 tests/           unittest suite        TECHNICAL-DESIGN.md  design doc
 requirements.txt deps (torch first)    .env.example     config template
 ```
@@ -238,6 +296,8 @@ weights), `samples/` (test audio), `out/` and `data/` (generated), `.tmp/` (test
 | `APP_ASR_MODEL` | `small` | Whisper model size |
 | `APP_LANGUAGE` | unset (auto) | force `lt` or `en` for every run |
 | `APP_MAX_DURATION_S` | `3600` | reject longer inputs |
-| `APP_DATA_DIR` | `data` | default output directory |
+| `APP_DATA_DIR` | `data` | default output directory; the web UI keeps jobs in `data/jobs/` |
+| `APP_MAX_UPLOAD_MB` | `200` | web UI upload cap |
+| `APP_PORT` | `8000` | web UI port (always on 127.0.0.1) |
 
 `.env` is loaded without overriding real environment variables; `.env.example` is the template.

@@ -1,0 +1,46 @@
+{
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 8.71,
+      "speaker": "A",
+      "lang": "lt",
+      "text": "Labas, pradedame projekto susitikimą. Šiandien aptarsime sistemos architektūrą ir rizikas."
+    },
+    {
+      "start": 9.51,
+      "end": 14.18,
+      "speaker": "B",
+      "lang": "en",
+      "text": "Hi everyone. I tested the speaker diarization module yesterday."
+    },
+    {
+      "start": 14.98,
+      "end": 18.42,
+      "speaker": "A",
+      "lang": "lt",
+      "text": "Puiku. Kokie buvo rezultatai?"
+    },
+    {
+      "start": 19.22,
+      "end": 24.07,
+      "speaker": "B",
+      "lang": "en",
+      "text": "It works well on clean audio, but overlapping speech is still a problem."
+    },
+    {
+      "start": 24.87,
+      "end": 30.24,
+      "speaker": "A",
+      "lang": "lt",
+      "text": "Gerai, tada kitą savaitę surinksime daugiau pokalbių įrašų."
+    },
+    {
+      "start": 31.04,
+      "end": 34.85,
+      "speaker": "B",
+      "lang": "en",
+      "text": "Sounds good. I will prepare the evaluation script."
+    }
+  ]
+}

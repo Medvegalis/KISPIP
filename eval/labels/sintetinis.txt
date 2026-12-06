@@ -1,0 +1,6 @@
+Labas, pradedame projekto susitikimą. Šiandien aptarsime sistemos architektūrą ir rizikas.
+Hi everyone. I tested the speaker diarization module yesterday.
+Puiku. Kokie buvo rezultatai?
+It works well on clean audio, but overlapping speech is still a problem.
+Gerai, tada kitą savaitę surinksime daugiau pokalbių įrašų.
+Sounds good. I will prepare the evaluation script.
